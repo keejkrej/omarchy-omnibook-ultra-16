@@ -200,13 +200,15 @@ Using the SoundWire hardware-address suffix (`-l0u{0..3}.bin`) rather than posit
 
 If the machine booted once without `.wmfw` present, `wm_adsp_power_up` zero-clears Halo YMEM including `CS35L56_B0_PROTECTION_STATUS` (`0x034000d8`, bit 0 = `FIRMWARE_MISSING`). A plain `modprobe -r snd_soc_cs35l56_sdw && modprobe snd_soc_cs35l56_sdw` would then read `prot_sts == 0` (`patched=1`) and skip `.wmfw` download until a cold reboot. [`audio/cs35l56_live_reset.c`](../audio/cs35l56_live_reset.c) (compiled and run transiently by [`audio/install-cirrus-firmware.sh`](../audio/install-cirrus-firmware.sh) when kernel headers are installed) writes `1` back to `0x034000d8` across the active SoundWire AHB bridge prior to module reload so Halo `v3.13.5` + `.bin` tunings + UEFI calibration load immediately without rebooting.
 
-### Firmware Extraction & Installation
+### Firmware Installation (Bundled Offline in `audio/firmware/cirrus/`)
 
-With the local Windows partition present (or passing `--driver-dir <path>` to an extracted `xucsmeext_8e6a_fdl.inf_arm64_*` folder — no proprietary blobs are stored in git):
+All 5 unmodified Cirrus Logic firmware files (`CS35L56_Rev3.13.5.wmfw` + `cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u{0..3}.bin`), [`SHA256SUMS`](../audio/firmware/cirrus/SHA256SUMS), and Cirrus Logic's redistribution license ([`LICENSE.cirrus`](../audio/firmware/cirrus/LICENSE.cirrus)) are bundled directly in [`audio/firmware/cirrus/`](../audio/firmware/cirrus/) so installation works completely offline without needing a Windows partition:
 
 ```bash
 ./audio/install-cirrus-firmware.sh
 ```
+
+*(Optional: pass `--from-windows` or `--driver-dir <path>` with `--save-to-repo` if you ever want to refresh the bundled files from a newer Windows DriverStore update.)*
 
 ---
 

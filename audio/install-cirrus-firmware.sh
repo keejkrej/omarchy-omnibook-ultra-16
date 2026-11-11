@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Extract and install HP's Cirrus Logic CS35L56 speaker-protection, crossover,
-# and calibration DSP firmware (103c8e6a) from the local Windows partition into
-# /usr/lib/firmware/updates/cirrus/ (without redistributing proprietary blobs).
+# Install HP's Cirrus Logic CS35L56 speaker-protection, 2-woofer/2-tweeter
+# crossover, and calibration DSP firmware (103c8e6a-spkid0) into
+# /usr/lib/firmware/updates/cirrus/.
+#
+# By default, installs from the bundled blobs in ./audio/firmware/cirrus/
+# (no Windows partition required). Pass --from-windows or --driver-dir <dir>
+# to extract directly from a Windows DriverStore instead.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUNDLED_DIR="${SCRIPT_DIR}/firmware/cirrus"
 FW_DEST_DIR="/usr/lib/firmware/updates/cirrus"
 SUBSYS_ID="103c8e6a"
 SPKID="spkid0"
@@ -12,6 +17,8 @@ FW_BASE="cs35l56-b0-dsp1-misc-${SUBSYS_ID}"
 FW_PREFIX="${FW_BASE}-${SPKID}"
 
 DRIVER_DIR=""
+FROM_WINDOWS=0
+SAVE_TO_REPO=0
 DO_RELOAD=1
 UNINSTALL=0
 
@@ -20,8 +27,11 @@ usage() {
 Usage: ./audio/install-cirrus-firmware.sh [OPTIONS]
 
 Options:
+  --from-windows      Extract firmware from the local Windows partition instead
+                      of using the bundled ./audio/firmware/cirrus/ files
   --driver-dir <dir>  Path to extracted Windows xucsmeext_8e6a_fdl.inf_arm64_* folder
-                      (auto-discovers from local Windows partition if omitted)
+  --save-to-repo      Refresh ./audio/firmware/cirrus/ & SHA256SUMS from the
+                      selected Windows driver source
   --no-reload         Install/remove firmware files without reloading audio modules
   --uninstall         Remove installed 103c8e6a firmware from /usr/lib/firmware/updates/cirrus
   -h, --help          Show this help message
@@ -30,9 +40,18 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --from-windows)
+            FROM_WINDOWS=1
+            shift
+            ;;
         --driver-dir)
             DRIVER_DIR="${2:?--driver-dir requires a path}"
+            FROM_WINDOWS=1
             shift 2
+            ;;
+        --save-to-repo)
+            SAVE_TO_REPO=1
+            shift
             ;;
         --no-reload)
             DO_RELOAD=0
@@ -205,37 +224,6 @@ find_windows_driver_dir() {
     DRIVER_DIR="${newest}"
 }
 
-if [[ -z "${DRIVER_DIR}" ]]; then
-    find_windows_driver_dir
-fi
-
-echo "==> Using HP Cirrus driver package: ${DRIVER_DIR}"
-
-shopt -s nullglob
-wmfw_matches=( "${DRIVER_DIR}"/fw/35L56/*/dflt/b0_dflt_35l56_*.wmfw )
-shopt -u nullglob
-if [[ "${#wmfw_matches[@]}" -eq 0 ]]; then
-    echo "Error: Could not locate b0_dflt_35l56_*.wmfw under ${DRIVER_DIR}/fw/35L56/" >&2
-    exit 1
-fi
-SRC_WMFW="${wmfw_matches[0]}"
-FW_VER="$(basename "$(dirname "$(dirname "${SRC_WMFW}")")")"
-DEST_WMFW_REL="cs35l56/CS35L56_Rev${FW_VER}.wmfw"
-
-TN_DIR="${DRIVER_DIR}/tn/35L56/8E6A/dflt"
-declare -A TUNINGS=(
-    [l0u0]="${TN_DIR}/b0_dflt_8e6a_rw_l0u0.bin" # sdw:0:0:01fa:3556:01:0 -> Right Woofer
-    [l0u1]="${TN_DIR}/b0_dflt_8e6a_lw_l0u1.bin" # sdw:0:0:01fa:3556:01:1 -> Left Woofer
-    [l0u2]="${TN_DIR}/b0_dflt_8e6a_lt_l0u2.bin" # sdw:0:0:01fa:3556:01:2 -> Left Tweeter
-    [l0u3]="${TN_DIR}/b0_dflt_8e6a_rt_l0u3.bin" # sdw:0:0:01fa:3556:01:3 -> Right Tweeter
-)
-declare -A ROLES=(
-    [l0u0]="Right Woofer (RW, sdw:0:0:01fa:3556:01:0)"
-    [l0u1]="Left Woofer  (LW, sdw:0:0:01fa:3556:01:1)"
-    [l0u2]="Left Tweeter (LT, sdw:0:0:01fa:3556:01:2)"
-    [l0u3]="Right Tweeter(RT, sdw:0:0:01fa:3556:01:3)"
-)
-
 verify_magic() {
     local file="$1"
     local expected="$2"
@@ -251,10 +239,74 @@ verify_magic() {
     fi
 }
 
+declare -A ROLES=(
+    [l0u0]="Right Woofer (RW, sdw:0:0:01fa:3556:01:0)"
+    [l0u1]="Left Woofer  (LW, sdw:0:0:01fa:3556:01:1)"
+    [l0u2]="Left Tweeter (LT, sdw:0:0:01fa:3556:01:2)"
+    [l0u3]="Right Tweeter(RT, sdw:0:0:01fa:3556:01:3)"
+)
+declare -A TUNINGS=()
+
+if [[ "${FROM_WINDOWS}" -eq 0 && -d "${BUNDLED_DIR}/cs35l56" ]]; then
+    echo "==> Using bundled Cirrus firmware from ${BUNDLED_DIR}"
+    if [[ -f "${BUNDLED_DIR}/SHA256SUMS" ]]; then
+        (cd "${BUNDLED_DIR}" && sha256sum -c --quiet SHA256SUMS)
+    fi
+    shopt -s nullglob
+    wmfw_matches=( "${BUNDLED_DIR}"/cs35l56/CS35L56_Rev*.wmfw )
+    shopt -u nullglob
+    if [[ "${#wmfw_matches[@]}" -eq 0 ]]; then
+        echo "Error: Missing CS35L56_Rev*.wmfw under ${BUNDLED_DIR}/cs35l56/" >&2
+        exit 1
+    fi
+    SRC_WMFW="${wmfw_matches[0]}"
+    DEST_WMFW_REL="cs35l56/$(basename "${SRC_WMFW}")"
+    for uid in l0u0 l0u1 l0u2 l0u3; do
+        TUNINGS[${uid}]="${BUNDLED_DIR}/${FW_PREFIX}-${uid}.bin"
+    done
+else
+    if [[ -z "${DRIVER_DIR}" ]]; then
+        find_windows_driver_dir
+    fi
+    echo "==> Extracting from HP Windows Cirrus driver package: ${DRIVER_DIR}"
+    shopt -s nullglob
+    wmfw_matches=( "${DRIVER_DIR}"/fw/35L56/*/dflt/b0_dflt_35l56_*.wmfw )
+    shopt -u nullglob
+    if [[ "${#wmfw_matches[@]}" -eq 0 ]]; then
+        echo "Error: Could not locate b0_dflt_35l56_*.wmfw under ${DRIVER_DIR}/fw/35L56/" >&2
+        exit 1
+    fi
+    SRC_WMFW="${wmfw_matches[0]}"
+    FW_VER="$(basename "$(dirname "$(dirname "${SRC_WMFW}")")")"
+    DEST_WMFW_REL="cs35l56/CS35L56_Rev${FW_VER}.wmfw"
+    TN_DIR="${DRIVER_DIR}/tn/35L56/8E6A/dflt"
+    TUNINGS[l0u0]="${TN_DIR}/b0_dflt_8e6a_rw_l0u0.bin"
+    TUNINGS[l0u1]="${TN_DIR}/b0_dflt_8e6a_lw_l0u1.bin"
+    TUNINGS[l0u2]="${TN_DIR}/b0_dflt_8e6a_lt_l0u2.bin"
+    TUNINGS[l0u3]="${TN_DIR}/b0_dflt_8e6a_rt_l0u3.bin"
+fi
+
 verify_magic "${SRC_WMFW}" "WMFW"
 for uid in l0u0 l0u1 l0u2 l0u3; do
     verify_magic "${TUNINGS[${uid}]}" "WMDR"
 done
+
+if [[ "${SAVE_TO_REPO}" -eq 1 ]]; then
+    echo "==> Updating bundled firmware in ${BUNDLED_DIR}..."
+    mkdir -p "${BUNDLED_DIR}/cs35l56"
+    install -Dm644 "${SRC_WMFW}" "${BUNDLED_DIR}/${DEST_WMFW_REL}"
+    for uid in l0u0 l0u1 l0u2 l0u3; do
+        install -Dm644 "${TUNINGS[${uid}]}" "${BUNDLED_DIR}/${FW_PREFIX}-${uid}.bin"
+    done
+    (
+        cd "${BUNDLED_DIR}"
+        sha256sum "${DEST_WMFW_REL}" \
+            "${FW_PREFIX}-l0u0.bin" \
+            "${FW_PREFIX}-l0u1.bin" \
+            "${FW_PREFIX}-l0u2.bin" \
+            "${FW_PREFIX}-l0u3.bin" > SHA256SUMS
+    )
+fi
 
 STAGE_DIR="$(mktemp -d)"
 chmod 755 "${STAGE_DIR}"
@@ -268,8 +320,8 @@ for uid in l0u0 l0u1 l0u2 l0u3; do
     src="${TUNINGS[${uid}]}"
     dst="${FW_PREFIX}-${uid}.bin"
     install -Dm644 "${src}" "${STAGE_DIR}/${dst}"
-    printf '    %-44s <- %-26s [%s] (SHA256: %s)\n' \
-        "${dst}" "$(basename "${src}")" "${ROLES[${uid}]}" "$(sha256sum "${src}" | awk '{print $1}')"
+    printf '    %-44s <- %-46s [%s]\n' \
+        "${dst}" "$(basename "${src}")" "${ROLES[${uid}]}"
 done
 
 if [[ "${DO_RELOAD}" -eq 1 && -d "/lib/modules/$(uname -r)/build" && -f "${SCRIPT_DIR}/cs35l56_live_reset.c" ]]; then
