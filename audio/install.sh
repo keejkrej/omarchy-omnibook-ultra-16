@@ -61,3 +61,12 @@ install -Dm644 "${SCRIPT_DIR}/environment.d/10-alsa-ucm2.conf" \
 
 echo "==> Reloading systemd user manager and restarting audio stack..."
 restart_audio
+
+if [[ ! -e /usr/lib/firmware/updates/cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0.wmfw ]] && \
+   [[ ! -e /usr/lib/firmware/cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0.wmfw ]]; then
+    echo ""
+    echo "IMPORTANT: Cirrus CS35L56 speaker-protection & tweeter/woofer crossover firmware"
+    echo "           (103c8e6a-spkid0) is not installed yet. Run:"
+    echo "               ./audio/install-cirrus-firmware.sh"
+    echo "           to extract and install HP's official DSP protection firmware from Windows."
+fi
