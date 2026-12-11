@@ -2,6 +2,11 @@
 
 ## Summary
 
+> [!NOTE]
+> **Upstream Status (`omarchy-settings 4.6.1-1`):** Root Cause #1 (the sequential `If` fallthrough in `mt8901-soundwir.conf`) is **fixed upstream** via [`omacom/omarchy#17664`](https://github.com/omacom/omarchy/pull/17664) and shipped in `omarchy-settings 4.6.1-1`. You no longer need [`./audio/install.sh`](../audio/install.sh) on Omarchy `>= 4.6.1` (if previously installed, remove it with `./audio/install.sh --uninstall`).
+>
+> **Still Required:** Section 5 ([`./audio/install-cirrus-firmware.sh`](../audio/install-cirrus-firmware.sh)) is **still required** because `linux-firmware-cirrus` (`20261124-1`) and upstream `linux-firmware` do not yet ship `CS35L56_Rev3.13.5.wmfw` or the `103c8e6a-spkid0` crossover/protection blobs.
+
 On the **HP OmniBook Ultra Laptop 16-bk0xxx** (`HP-HPOmniBookUltraLaptop16_bk0xxx-8E6A`, NVIDIA N1X / `GB20B`, board `8E6A`) running Omarchy `4.5.0-3` (`omarchy-settings 4.5.0-3`, `linux-omarchy 7.3-3.1`), the entire built-in audio stack failed at session startup:
 
 1. **No speakers, headphone jack, or microphone in PipeWire:** `alsa_card.platform-mtk_sdw_mc` (`card 1: mt8901-soundwire`) stayed on `Active Profile: off`, leaving PipeWire with only a `Dummy Output` sink and zero audio input sources.
@@ -23,15 +28,17 @@ The N1X audio subsystem exposes two ALSA cards:
 
 SoundWire bus enumeration (`/sys/bus/soundwire/devices/`) shows a **split Link 0 + Link 1** topology:
 
-| SoundWire Device | Bus : Link | Manufacturer : Part | Role |
+| SoundWire Device | Bus : Link | Manufacturer : Part | Physical Speaker / Codec Role (`XuCsMeExt_8E6A_FDL.inf`) |
 | :--- | :--- | :--- | :--- |
-| `sdw:0:0:01fa:3556:01:0` | `0:0` | Cirrus `0x01fa:0x3556` | Speaker Amplifier `AMP1` (`CS35L56`) |
-| `sdw:0:0:01fa:3556:01:1` | `0:0` | Cirrus `0x01fa:0x3556` | Speaker Amplifier `AMP2` (`CS35L56`) |
-| `sdw:0:0:01fa:3556:01:2` | `0:0` | Cirrus `0x01fa:0x3556` | Speaker Amplifier `AMP3` (`CS35L56`) |
-| `sdw:0:0:01fa:3556:01:3` | `0:0` | Cirrus `0x01fa:0x3556` | Speaker Amplifier `AMP4` (`CS35L56`) |
-| `sdw:0:1:01fa:4243:01` | `0:1` | Cirrus `0x01fa:0x4243` | Headset Jack Codec + DMICs (`CS42L43`) |
+| `sdw:0:0:01fa:3556:01:0` (`l0u0`) | `0:0` | Cirrus `0x01fa:0x3556` | `AMP1` (`CS35L56`) — **Right Woofer (`RW`)** |
+| `sdw:0:0:01fa:3556:01:1` (`l0u1`) | `0:0` | Cirrus `0x01fa:0x3556` | `AMP2` (`CS35L56`) — **Left Woofer (`LW`)** |
+| `sdw:0:0:01fa:3556:01:2` (`l0u2`) | `0:0` | Cirrus `0x01fa:0x3556` | `AMP3` (`CS35L56`) — **Left Tweeter (`LT`)** |
+| `sdw:0:0:01fa:3556:01:3` (`l0u3`) | `0:0` | Cirrus `0x01fa:0x3556` | `AMP4` (`CS35L56`) — **Right Tweeter (`RT`)** |
+| `sdw:0:1:01fa:4243:01` | `0:1` | Cirrus `0x01fa:0x4243` | Headset Jack Codec + Internal DMICs (`CS42L43`) |
 
-> **Note on `CS35L56` DSP firmware:** At boot, all four `cs35l56` amplifiers boot their built-in Halo DSP ROM (`DSP1: Firmware: 1a00d6 vendor: 0x2 v3.4.4, 37 algorithms`) and log `FIRMWARE_MISSING` / `Calibration disabled due to missing firmware controls` because HP-specific `cs35l56` `.wmfw`/`.bin` tuning files for `8E6A` are not yet in `linux-firmware-cirrus`. The amplifiers still pass audio cleanly in uncalibrated hardware mode (`AMP1..4 Speaker Volume = 0.00 dB`), so missing tuning firmware is **not** what broke audio output or input.
+> [!CAUTION]
+> **Speaker Hardware Safety (`CS35L56` DSP Protection & Crossover Firmware Required):**
+> Do **not** run the speakers long-term on unpatched `CS35L56` ROM (`FIRMWARE_MISSING`, `v3.4.4`). On board `8E6A`, two of the four `CS35L56` amps drive **woofers** (`l0u0`, `l0u1`) and two drive **tweeters** (`l0u2`, `l0u3`), while SoundWire `asoc_sdw_hw_params` sends full-range stereo (`ch_mask = 0x3`) to all four amps simultaneously. Without HP's Halo DSP firmware (`v3.13.5`) and per-amp `.bin` tuning files, there is **no tweeter high-pass crossover, no stereo channel selection per amp, and no excursion/thermal speaker protection** — sending unfiltered low-frequency bass straight into the tweeters, which causes progressive mechanical coil damage over weeks or months. Always install the DSP firmware via [`./audio/install-cirrus-firmware.sh`](../audio/install-cirrus-firmware.sh) (see [Section 5](#5-hardware-speaker-protection-crossover--uefi-calibration-cs35l56-103c8e6a-spkid0)).
 
 ---
 
@@ -132,7 +139,10 @@ xdg-desktop-portal[63676]: malloc(): unaligned tcache chunk detected
 
 ---
 
-## 4. User-Space Fix (`audio/`)
+## 4. User-Space Fix (`audio/`) — Fixed Upstream in `omarchy-settings 4.6.1-1`
+
+> [!NOTE]
+> `omarchy-settings 4.6.1-1` ([`omacom/omarchy#17664`](https://github.com/omacom/omarchy/pull/17664)) now nests `If.cs42l43_cs35l56x4` and `If.cs42l43_cs35l56x2` inside `False` and checks `sdw:0:0:01fa:3556:01:2`, selecting `HiFi-cs35l56x4-cs42l43.conf` out of the box on board `8E6A`. This user-space override is only needed on `omarchy-settings <= 4.5.x`. If you previously installed it, remove it with `./audio/install.sh --uninstall`.
 
 Because `/usr/share/alsa/ucm2/ucm.conf` resolves `conf.d/${CardDriver}/${CardLongName}.conf` (`UseCasePath.confd1`) **before** `conf.d/${CardDriver}/${CardDriver}.conf` (`UseCasePath.confd2`), we can fix the profile selection cleanly in `~/.config/` without root privileges or modifying package-owned files in `/usr/share/`:
 
@@ -158,9 +168,88 @@ In `/usr/share/alsa/ucm2/MediaTek/mt8901-soundwir/mt8901-soundwir.conf`, nest `I
 
 ---
 
-## 5. Verified Results
+## 5. Hardware Speaker Protection, Crossover, & UEFI Calibration (`CS35L56` `103c8e6a-spkid0`)
 
-After running `./audio/install.sh`:
+### Why Uncalibrated `FIRMWARE_MISSING` Mode Risks Speaker Damage
+
+Inspecting HP's official Windows 11 ARM64 Cirrus driver package (`Windows/System32/DriverStore/FileRepository/xucsmeext_8e6a_fdl.inf_arm64_767d77eb045f2b83/XuCsMeExt_8E6A_FDL.inf`, `SUBSYS_8E6A103C`, `DriverVer = 06/17/2026,1.0.0.7`) revealed that the HP OmniBook Ultra 16 (`8E6A`) uses a **2-way quad-speaker array (2 woofers + 2 tweeters)** on SoundWire Link 0:
+
+| SoundWire Device | Unique ID | Windows Tuning Blob (`tn/35L56/8E6A/dflt/`) | Size | Tuning `SID` | Speaker Driver |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `sdw:0:0:01fa:3556:01:0` | `l0u0` | `b0_dflt_8e6a_rw_l0u0.bin` | `11,480` B | `0x231009` | **Right Woofer (`RW`)** |
+| `sdw:0:0:01fa:3556:01:1` | `l0u1` | `b0_dflt_8e6a_lw_l0u1.bin` | `11,480` B | `0x231109` | **Left Woofer (`LW`)** |
+| `sdw:0:0:01fa:3556:01:2` | `l0u2` | `b0_dflt_8e6a_lt_l0u2.bin` | `11,448` B | `0x231209` | **Left Tweeter (`LT`)** |
+| `sdw:0:0:01fa:3556:01:3` | `l0u3` | `b0_dflt_8e6a_rt_l0u3.bin` | `11,448` B | `0x231309` | **Right Tweeter (`RT`)** |
+
+Along with Halo DSP firmware:
+
+- `fw/35L56/3.13.5/dflt/b0_dflt_35l56_3.13.5.wmfw` (`35,804` B, `CS35L56` Rev B0 Halo DSP `v3.13.5`, 41 algorithms)
+
+Because `linux-firmware-cirrus` (`20260410-1`) does not yet include `103c8e6a` blobs, `snd_soc_cs35l56` fell back to ROM `v3.4.4` (`FIRMWARE_MISSING` / `Calibration disabled due to missing firmware controls`). Without `.wmfw` + `.bin`:
+
+1. **Full-range bass hits the tweeters:** `asoc_sdw_hw_params` routes stereo `ch_mask = 0x3` to every `CS35L56` on Link 0; the high-pass tweeter crossover and low-pass woofer crossover live entirely inside the `.bin` DSP coefficients.
+2. **Excursion & thermal protection are disabled:** Real-time IV-sense membrane excursion limiting and voice-coil thermal modeling require Halo DSP `v3.13.5` + factory calibration.
+3. **Factory UEFI impedance calibration is ignored:** This machine stores per-speaker factory calibration in `/sys/firmware/efi/efivars/CirrusSmartAmpCalibrationData-02f9af02-7734-4233-b43d-93fe5aa35db3` (`172` B, 4 entries at `Ambient = 30°C` with `CalR = 8178, 7845, 7379, 7663`), matched by each amplifier's 64-bit silicon serial ID — which `snd_soc_cs35l56` can only apply after Halo `.wmfw` + `.bin` boot.
+
+### Exact Kernel Firmware Naming on `mt8901-soundwire` (`103c8e6a-spkid0`)
+
+1. `mtk_sdw_machine_select` (`soundwire-mtk.ko`) reads `\_SB.CNT0._SUB` (`"8E6A103C"`) and sets `subsystem_vendor = 0x103c`, `subsystem_device = 0x8e6a`.
+2. `cs35l56_component_probe` reads the on-chip speaker ID (`spkid = 0`), setting `system_name = "103c8e6a-spkid0"`.
+3. `wm_adsp_request_firmware_file` searches `/usr/lib/firmware/updates/` **before** `/usr/lib/firmware/` (both in `vmlinux` and `mkinitcpio`), allowing clean installation into `/usr/lib/firmware/updates/cirrus/` with zero `pacman` package ownership conflicts:
+   - `cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0.wmfw` -> `cs35l56/CS35L56_Rev3.13.5.wmfw`
+   - `cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u0.bin` (`b0_dflt_8e6a_rw_l0u0.bin`)
+   - `cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u1.bin` (`b0_dflt_8e6a_lw_l0u1.bin`)
+   - `cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u2.bin` (`b0_dflt_8e6a_lt_l0u2.bin`)
+   - `cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u3.bin` (`b0_dflt_8e6a_rt_l0u3.bin`)
+
+Using the SoundWire hardware-address suffix (`-l0u{0..3}.bin`) rather than positional `-amp{1..4}.bin` binds each tuning file directly to SoundWire `link_id = 0` + `unique_id = 0..3`, guaranteeing woofer and tweeter crossovers can never be swapped regardless of ASoC component registration order.
+
+### Live Reload Note (`CS35L56_B0_PROTECTION_STATUS` `0x034000d8`)
+
+If the machine booted once without `.wmfw` present, `wm_adsp_power_up` zero-clears Halo YMEM including `CS35L56_B0_PROTECTION_STATUS` (`0x034000d8`, bit 0 = `FIRMWARE_MISSING`). A plain `modprobe -r snd_soc_cs35l56_sdw && modprobe snd_soc_cs35l56_sdw` would then read `prot_sts == 0` (`patched=1`) and skip `.wmfw` download until a cold reboot. [`audio/cs35l56_live_reset.c`](../audio/cs35l56_live_reset.c) (compiled and run transiently by [`audio/install-cirrus-firmware.sh`](../audio/install-cirrus-firmware.sh) when kernel headers are installed) writes `1` back to `0x034000d8` across the active SoundWire AHB bridge prior to module reload so Halo `v3.13.5` + `.bin` tunings + UEFI calibration load immediately without rebooting.
+
+### Firmware Installation (Bundled Offline in `audio/firmware/cirrus/`)
+
+All 5 unmodified Cirrus Logic firmware files (`CS35L56_Rev3.13.5.wmfw` + `cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u{0..3}.bin`), [`SHA256SUMS`](../audio/firmware/cirrus/SHA256SUMS), and Cirrus Logic's redistribution license ([`LICENSE.cirrus`](../audio/firmware/cirrus/LICENSE.cirrus)) are bundled directly in [`audio/firmware/cirrus/`](../audio/firmware/cirrus/) so installation works completely offline without needing a Windows partition:
+
+```bash
+./audio/install-cirrus-firmware.sh
+```
+
+*(Optional: pass `--from-windows` or `--driver-dir <path>` with `--save-to-repo` if you ever want to refresh the bundled files from a newer Windows DriverStore update.)*
+
+---
+
+## 6. Verified Results
+
+### Kernel `CS35L56` Halo DSP, Crossover Tunings, & UEFI Calibration
+
+```text
+cs35l56 sdw:0:0:01fa:3556:01:0: DSP1: Firmware: 1a00d6 vendor: 0x2 v3.13.5, 41 algorithms
+cs35l56 sdw:0:0:01fa:3556:01:0: DSP1: cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u0.bin (v1): v3.13.5
+cs35l56 sdw:0:0:01fa:3556:01:0: DSP1: Misc: C:\Tuning_Bin\b0_dflt_8e6a_rw_l0u0.bin
+cs35l56 sdw:0:0:01fa:3556:01:1: DSP1: Firmware: 1a00d6 vendor: 0x2 v3.13.5, 41 algorithms
+cs35l56 sdw:0:0:01fa:3556:01:1: DSP1: cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u1.bin (v1): v3.13.5
+cs35l56 sdw:0:0:01fa:3556:01:1: DSP1: Misc: C:\Tuning_Bin\b0_dflt_8e6a_lw_l0u1.bin
+cs35l56 sdw:0:0:01fa:3556:01:2: DSP1: Firmware: 1a00d6 vendor: 0x2 v3.13.5, 41 algorithms
+cs35l56 sdw:0:0:01fa:3556:01:2: DSP1: cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u2.bin (v1): v3.13.5
+cs35l56 sdw:0:0:01fa:3556:01:2: DSP1: Misc: C:\Tuning_Bin\b0_dflt_8e6a_lt_l0u2.bin
+cs35l56 sdw:0:0:01fa:3556:01:3: DSP1: Firmware: 1a00d6 vendor: 0x2 v3.13.5, 41 algorithms
+cs35l56 sdw:0:0:01fa:3556:01:3: DSP1: cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0-l0u3.bin (v1): v3.13.5
+cs35l56 sdw:0:0:01fa:3556:01:3: DSP1: Misc: C:\Tuning_Bin\b0_dflt_8e6a_rt_l0u3.bin
+cs35l56 sdw:0:0:01fa:3556:01:2: Calibration applied
+cs35l56 sdw:0:0:01fa:3556:01:2: Tuning PID: 0x103135, SID: 0x231209, TID: 0x5e0618
+cs35l56 sdw:0:0:01fa:3556:01:1: Calibration applied
+cs35l56 sdw:0:0:01fa:3556:01:1: Tuning PID: 0x103135, SID: 0x231109, TID: 0x5e0618
+cs35l56 sdw:0:0:01fa:3556:01:0: Calibration applied
+cs35l56 sdw:0:0:01fa:3556:01:0: Tuning PID: 0x103135, SID: 0x231009, TID: 0x5e0618
+cs35l56 sdw:0:0:01fa:3556:01:3: Calibration applied
+cs35l56 sdw:0:0:01fa:3556:01:3: Tuning PID: 0x103135, SID: 0x231309, TID: 0x5e0618
+```
+
+### PipeWire & `hex` Status
+
+After running `./audio/install.sh` and `./audio/install-cirrus-firmware.sh`:
 
 ```text
 Audio

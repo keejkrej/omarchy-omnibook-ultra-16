@@ -24,6 +24,10 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     rm -f "${CONFIG_HOME}/systemd/user/wireplumber.service.d/10-alsa-ucm2.conf"
     rm -f "${CONFIG_HOME}/systemd/user/pipewire.service.d/10-alsa-ucm2.conf"
     rm -f "${CONFIG_HOME}/environment.d/10-alsa-ucm2.conf"
+    rmdir "${CONFIG_HOME}/alsa" \
+        "${CONFIG_HOME}/systemd/user/wireplumber.service.d" \
+        "${CONFIG_HOME}/systemd/user/pipewire.service.d" 2>/dev/null || true
+    systemctl --user unset-environment ALSA_CONFIG_UCM2 2>/dev/null || true
     restart_audio
     exit 0
 fi
@@ -61,3 +65,12 @@ install -Dm644 "${SCRIPT_DIR}/environment.d/10-alsa-ucm2.conf" \
 
 echo "==> Reloading systemd user manager and restarting audio stack..."
 restart_audio
+
+if [[ ! -e /usr/lib/firmware/updates/cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0.wmfw ]] && \
+   [[ ! -e /usr/lib/firmware/cirrus/cs35l56-b0-dsp1-misc-103c8e6a-spkid0.wmfw ]]; then
+    echo ""
+    echo "IMPORTANT: Cirrus CS35L56 speaker-protection & tweeter/woofer crossover firmware"
+    echo "           (103c8e6a-spkid0) is not installed yet. Run:"
+    echo "               ./audio/install-cirrus-firmware.sh"
+    echo "           to install the bundled HP/Cirrus DSP protection firmware."
+fi
