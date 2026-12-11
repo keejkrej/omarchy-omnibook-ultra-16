@@ -24,6 +24,10 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     rm -f "${CONFIG_HOME}/systemd/user/wireplumber.service.d/10-alsa-ucm2.conf"
     rm -f "${CONFIG_HOME}/systemd/user/pipewire.service.d/10-alsa-ucm2.conf"
     rm -f "${CONFIG_HOME}/environment.d/10-alsa-ucm2.conf"
+    rmdir "${CONFIG_HOME}/alsa" \
+        "${CONFIG_HOME}/systemd/user/wireplumber.service.d" \
+        "${CONFIG_HOME}/systemd/user/pipewire.service.d" 2>/dev/null || true
+    systemctl --user unset-environment ALSA_CONFIG_UCM2 2>/dev/null || true
     restart_audio
     exit 0
 fi

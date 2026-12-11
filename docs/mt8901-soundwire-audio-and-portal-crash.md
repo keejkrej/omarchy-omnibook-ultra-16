@@ -2,6 +2,11 @@
 
 ## Summary
 
+> [!NOTE]
+> **Upstream Status (`omarchy-settings 4.6.1-1`):** Root Cause #1 (the sequential `If` fallthrough in `mt8901-soundwir.conf`) is **fixed upstream** via [`omacom/omarchy#17664`](https://github.com/omacom/omarchy/pull/17664) and shipped in `omarchy-settings 4.6.1-1`. You no longer need [`./audio/install.sh`](../audio/install.sh) on Omarchy `>= 4.6.1` (if previously installed, remove it with `./audio/install.sh --uninstall`).
+>
+> **Still Required:** Section 5 ([`./audio/install-cirrus-firmware.sh`](../audio/install-cirrus-firmware.sh)) is **still required** because `linux-firmware-cirrus` (`20261124-1`) and upstream `linux-firmware` do not yet ship `CS35L56_Rev3.13.5.wmfw` or the `103c8e6a-spkid0` crossover/protection blobs.
+
 On the **HP OmniBook Ultra Laptop 16-bk0xxx** (`HP-HPOmniBookUltraLaptop16_bk0xxx-8E6A`, NVIDIA N1X / `GB20B`, board `8E6A`) running Omarchy `4.5.0-3` (`omarchy-settings 4.5.0-3`, `linux-omarchy 7.3-3.1`), the entire built-in audio stack failed at session startup:
 
 1. **No speakers, headphone jack, or microphone in PipeWire:** `alsa_card.platform-mtk_sdw_mc` (`card 1: mt8901-soundwire`) stayed on `Active Profile: off`, leaving PipeWire with only a `Dummy Output` sink and zero audio input sources.
@@ -134,7 +139,10 @@ xdg-desktop-portal[63676]: malloc(): unaligned tcache chunk detected
 
 ---
 
-## 4. User-Space Fix (`audio/`)
+## 4. User-Space Fix (`audio/`) — Fixed Upstream in `omarchy-settings 4.6.1-1`
+
+> [!NOTE]
+> `omarchy-settings 4.6.1-1` ([`omacom/omarchy#17664`](https://github.com/omacom/omarchy/pull/17664)) now nests `If.cs42l43_cs35l56x4` and `If.cs42l43_cs35l56x2` inside `False` and checks `sdw:0:0:01fa:3556:01:2`, selecting `HiFi-cs35l56x4-cs42l43.conf` out of the box on board `8E6A`. This user-space override is only needed on `omarchy-settings <= 4.5.x`. If you previously installed it, remove it with `./audio/install.sh --uninstall`.
 
 Because `/usr/share/alsa/ucm2/ucm.conf` resolves `conf.d/${CardDriver}/${CardLongName}.conf` (`UseCasePath.confd1`) **before** `conf.d/${CardDriver}/${CardDriver}.conf` (`UseCasePath.confd2`), we can fix the profile selection cleanly in `~/.config/` without root privileges or modifying package-owned files in `/usr/share/`:
 
